@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+# Dung lượng lớn, có thể cài lại bằng npm
+
+# Environment variables
+.env   
+# chứa mật khẩu, API key, thông tin database
+.env.*
+!.env.example
+# Cho phép lưu file cấu hình mẫu không chứa thông tin bí mật
+
+# Build output
+build/
+dist/
+
+# Testing
+coverage/
+
+# Logs
+*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db
