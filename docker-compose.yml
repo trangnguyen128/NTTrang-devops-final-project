@@ -1,0 +1,46 @@
+name: capstone-project-mern
+
+services:
+
+  mongodb:
+    container_name: mongodb
+    image: mongo:7.0
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodb-volume:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    container_name: backend
+    image: backend:latest
+    build: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      PORT: 8000
+      MONGO_URI: mongodb://mongodb:27017/mongodb
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  frontend:
+    container_name: frontend
+    image: frontend:latest
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    volumes:
+      - ./frontend/mern.nguyentrangdevops.com.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+
+volumes:
+  mongodb-volume:
+    external: true
