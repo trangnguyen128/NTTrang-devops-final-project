@@ -31,7 +31,7 @@ services:
 
   frontend:
     container_name: frontend
-    image: trangnguyen128/capstone-mern-backend:${APP_IMAGE_TAG:-v1.0.0}
+    image: trangnguyen128/capstone-mern-frontend:${APP_IMAGE_TAG:-v1.0.0}
     ports:
       - "127.0.0.1:3000:80"
     volumes:
