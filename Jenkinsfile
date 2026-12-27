@@ -84,5 +84,14 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy & Verify') {
+            steps {
+                sh '''
+                    sudo -n -u ubuntu -H \
+                        /usr/local/sbin/capstone-deploy "$IMAGE_TAG"
+                '''
+            }
+        }
     }
 }
