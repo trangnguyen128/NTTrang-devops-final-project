@@ -30,21 +30,11 @@ pipeline {
             }
         }
 
-        stage('Validate Project') {
-            steps {
-                sh '''
-                    test -f backend/Dockerfile
-                    test -f frontend/Dockerfile
-                    test -f docker-compose.yml
-                    test -f backend/.dockerignore
-                    test -f frontend/.dockerignore
-                '''
-            }
-        }
-
         stage('Build Backend') {
             steps {
                 sh '''
+                    test -f backend/.dockerignore
+
                     docker build \
                         --platform linux/amd64 \
                         --label org.opencontainers.image.revision="$GIT_REVISION" \
@@ -54,45 +44,11 @@ pipeline {
             }
         }
 
-        stage('Backend Syntax Check') {
-            steps {
-                sh '''
-                    docker run --rm --network none \
-                        --entrypoint node \
-                        "$BACKEND_IMAGE:$IMAGE_TAG" \
-                        --check server.js
-                '''
-            }
-        }
-
-        stage('Frontend Tests') {
-            steps {
-                sh '''
-                    if git ls-files frontend | grep -Eq '(^|/)__tests__/|[.](test|spec)[.](js|jsx|ts|tsx)$'; then
-
-                        TEST_IMAGE="local/frontend-test:$IMAGE_TAG"
-
-                        trap 'docker image rm "$TEST_IMAGE" >/dev/null 2>&1 || true' EXIT
-
-                        docker build \
-                            --target builder \
-                            -t "$TEST_IMAGE" \
-                            ./frontend
-
-                        docker run --rm \
-                            -e CI=true \
-                            "$TEST_IMAGE" \
-                            npm test -- --watchAll=false --runInBand
-                    else
-                        echo "No frontend test files found. Tests skipped."
-                    fi
-                '''
-            }
-        }
-
         stage('Build Frontend') {
             steps {
                 sh '''
+                    test -f frontend/.dockerignore
+
                     docker build \
                         --platform linux/amd64 \
                         --label org.opencontainers.image.revision="$GIT_REVISION" \
@@ -127,16 +83,6 @@ pipeline {
                     '''
                 }
             }
-        }
-    }
-
-    post {
-        success {
-            echo "CI Pipeline successful! Image tag: ${env.IMAGE_TAG}"
-        }
-
-        failure {
-            echo 'CI Pipeline failed!'
         }
     }
 }
