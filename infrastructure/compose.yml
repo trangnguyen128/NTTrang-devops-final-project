@@ -1,0 +1,28 @@
+name: capstone-infra
+
+services:
+  infra:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: capstone-infra:1.0
+    container_name: capstone-infra
+
+    platform: linux/amd64
+
+    working_dir: /workspace
+
+    volumes:
+      - .:/workspace
+      - aws-config:/root/.aws
+
+    environment:
+      AWS_DEFAULT_REGION: ap-southeast-1
+      AWS_PAGER: ""
+
+    stdin_open: true
+    tty: true
+
+volumes:
+  aws-config:

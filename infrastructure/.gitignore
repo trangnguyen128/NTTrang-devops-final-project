@@ -1,0 +1,33 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+tfplan
+plan.out
+crash*.log
+
+# AWS credentials
+.aws/
+credentials
+
+# SSH keys
+*.pem
+*.key
+*.ppk
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Ansible
+*.retry
+.vault_pass
+inventory.local.ini
+
+# Python
+__pycache__/
+*.pyc
