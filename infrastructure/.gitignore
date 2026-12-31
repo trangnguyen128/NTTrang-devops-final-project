@@ -27,6 +27,8 @@ credentials
 *.retry
 .vault_pass
 inventory.local.ini
+ansible/inventory.local.ini
+*.pem
 
 # Python
 __pycache__/
