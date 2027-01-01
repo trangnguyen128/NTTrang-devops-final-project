@@ -1,0 +1,20 @@
+
+schemaVersion: '2.2'
+description: Deploy Capstone images from GitHub Actions
+
+parameters:
+  ImageTag:
+    type: String
+    description: GitHub Actions image tag
+    interpolationType: ENV_VAR
+    allowedPattern: '^sha-[0-9a-f]{12}-gha[0-9]+-a[0-9]+$'
+
+mainSteps:
+  - action: aws:runShellScript
+    name: DeployCapstone
+    inputs:
+      timeoutSeconds: '900'
+      runCommand:
+        - |
+          set -eu
+          exec sudo -n -u ubuntu -H /usr/local/sbin/capstone-deploy "$SSM_ImageTag"

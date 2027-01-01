@@ -17,7 +17,7 @@ fail() {
 [[ $# -eq 1 ]] || fail "Expected one image tag"
 NEW_TAG="$1"
 
-[[ "$NEW_TAG" =~ ^sha-[0-9a-f]{12}-b[0-9]+$ ]] \
+[[ "$NEW_TAG" =~ ^sha-[0-9a-f]{12}-(b[0-9]+|gha[0-9]+-a[0-9]+)$ ]] \
     || fail "Invalid image tag"
 
 cd "$PROJECT_DIR"
