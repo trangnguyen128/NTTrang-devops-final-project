@@ -1,0 +1,51 @@
+---
+- name: Configure Jenkins deployment
+  hosts: myhosts
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  pre_tasks:
+    - name: Verify target EC2 instance
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - expected_private_ip is defined
+          - ansible_facts['default_ipv4']['address'] == expected_private_ip
+
+  tasks:
+    # 1. Install deployment script
+    - name: Install capstone deployment script
+      ansible.builtin.copy:
+        src: files/capstone-deploy
+        dest: /usr/local/sbin/capstone-deploy
+        owner: root
+        group: root
+        mode: "0755"
+        validate: /bin/bash -n %s
+
+    # 2. Allow Jenkins to execute deployment
+    - name: Configure deployment permission
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/jenkins-capstone
+        owner: root
+        group: root
+        mode: "0440"
+        content: |
+          jenkins ALL=(ubuntu) NOPASSWD: /usr/local/sbin/capstone-deploy
+        validate: /usr/sbin/visudo -cf %s
+
+    # 3. Allow Jenkins to build Docker images
+    - name: Add Jenkins user to Docker group
+      ansible.builtin.user:
+        name: jenkins
+        groups: docker
+        append: true
+      notify: Restart Jenkins
+
+  handlers:
+    - name: Restart Jenkins
+      ansible.builtin.systemd_service:
+        name: jenkins
+        state: restarted

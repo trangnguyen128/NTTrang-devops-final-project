@@ -1,0 +1,131 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+PROJECT_DIR="/home/ubuntu/projects/NTTrang-devops-final-project"
+DOMAIN="mern.nguyentrangdevops.com"
+
+BACKEND_IMAGE="trangnguyen128/capstone-mern-backend"
+FRONTEND_IMAGE="trangnguyen128/capstone-mern-frontend"
+
+fail() {
+    echo "ERROR: $*" >&2
+    exit 1
+}
+
+# 1. Validate new image tag
+[[ $# -eq 1 ]] || fail "Expected one image tag"
+NEW_TAG="$1"
+
+[[ "$NEW_TAG" =~ ^sha-[0-9a-f]{12}-b[0-9]+$ ]] \
+    || fail "Invalid image tag"
+
+cd "$PROJECT_DIR"
+unset APP_IMAGE_TAG
+
+# 2. Prevent concurrent deployments
+exec 9>"$HOME/.capstone-deploy.lock"
+flock -n 9 || fail "Another deployment is running"
+
+# 3. Get current running images
+OLD_BACKEND=$(docker inspect -f '{{.Config.Image}}' backend)
+OLD_FRONTEND=$(docker inspect -f '{{.Config.Image}}' frontend)
+
+[[ "$OLD_BACKEND" == "$BACKEND_IMAGE:"* ]] \
+    || fail "Unexpected backend image"
+
+OLD_TAG="${OLD_BACKEND#"$BACKEND_IMAGE:"}"
+
+[[ "$OLD_FRONTEND" == "$FRONTEND_IMAGE:$OLD_TAG" ]] \
+    || fail "Image tags do not match"
+
+[[ "$NEW_TAG" != "$OLD_TAG" ]] \
+    || fail "Version is already deployed"
+
+# Verify local rollback images
+for SERVICE in backend frontend; do
+    RUNNING_ID=$(docker inspect -f '{{.Image}}' "$SERVICE")
+    IMAGE_REF=$(docker inspect -f '{{.Config.Image}}' "$SERVICE")
+    LOCAL_ID=$(docker image inspect -f '{{.Id}}' "$IMAGE_REF")
+
+    [[ "$RUNNING_ID" == "$LOCAL_ID" ]] \
+        || fail "Rollback image mismatch: $SERVICE"
+done
+
+MONGO_ID=$(docker inspect -f '{{.Id}}' mongodb)
+
+echo "Current version: $OLD_TAG"
+echo "New version: $NEW_TAG"
+
+# 4. Prepare release environment
+git check-ignore -q .env || fail ".env is not ignored by Git"
+[[ ! -L .env ]] || fail ".env must not be a symbolic link"
+[[ ! -e .env || -f .env ]] || fail "Invalid .env file"
+
+TMP_ENV=$(mktemp .env.deploy.XXXXXX)
+trap 'rm -f -- "$TMP_ENV"' EXIT
+
+if [[ -f .env ]]; then
+    awk '!/^[[:space:]]*(export[[:space:]]+)?APP_IMAGE_TAG[[:space:]]*=/' \
+        .env > "$TMP_ENV"
+fi
+
+printf '\nAPP_IMAGE_TAG=%s\n' "$NEW_TAG" >> "$TMP_ENV"
+
+# 5. Deploy only frontend and backend
+deploy() {
+    APP_IMAGE_TAG="$1" docker compose up -d \
+        --no-build \
+        --no-deps \
+        --pull never \
+        --wait \
+        --wait-timeout 120 \
+        backend frontend
+}
+
+# 6. Application health check
+health_check() {
+    for attempt in {1..20}; do
+        if [[ "$(curl -s --max-time 5 \
+            --resolve "$DOMAIN:443:127.0.0.1" \
+            -o /dev/null -w '%{http_code}' \
+            "https://$DOMAIN/")" == "200" ]] &&
+
+           [[ "$(curl -s --max-time 5 \
+            --resolve "$DOMAIN:443:127.0.0.1" \
+            -o /dev/null -w '%{http_code}' \
+            "https://$DOMAIN/api/task/getTask")" == "401" ]] &&
+
+           [[ "$(docker inspect -f '{{.Id}}' mongodb)" == "$MONGO_ID" ]] &&
+
+           [[ "$(docker inspect -f '{{.State.Health.Status}}' mongodb)" == "healthy" ]]; then
+            return 0
+        fi
+
+        sleep 3
+    done
+
+    return 1
+}
+
+# 7. Confirm baseline and pull new images
+health_check || fail "Current deployment is unhealthy"
+
+APP_IMAGE_TAG="$NEW_TAG" docker compose pull backend frontend
+
+# 8. Deploy and save version
+if deploy "$NEW_TAG" && health_check && mv "$TMP_ENV" .env; then
+    echo "Deployment successful: $NEW_TAG"
+    exit 0
+fi
+
+# 9. Automatic rollback
+echo "Deployment failed. Rolling back to $OLD_TAG"
+
+if deploy "$OLD_TAG" && health_check; then
+    echo "Rollback successful"
+else
+    echo "ERROR: Rollback failed" >&2
+fi
+
+exit 1

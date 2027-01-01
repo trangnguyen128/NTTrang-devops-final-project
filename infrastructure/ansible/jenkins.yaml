@@ -1,0 +1,100 @@
+---
+- name: Install and configure Jenkins
+  hosts: myhosts
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  pre_tasks:
+    # 1. Verify target EC2
+    - name: Verify target EC2 instance
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - expected_private_ip is defined
+          - ansible_facts['default_ipv4']['address'] == expected_private_ip
+        fail_msg: Incorrect EC2 target.
+
+  tasks:
+    # 2. Install Java and prerequisites
+    - name: Install required packages
+      ansible.builtin.apt:
+        name:
+          - fontconfig
+          - openjdk-21-jre
+          - ca-certificates
+          - python3-debian
+          - git
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # 3. Create keyrings directory
+    - name: Create APT keyrings directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    # 4. Download Jenkins GPG key
+    - name: Download Jenkins signing key
+      ansible.builtin.get_url:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+        dest: /etc/apt/keyrings/jenkins.asc
+        mode: "0644"
+
+    # 5. Add Jenkins repository
+    - name: Add Jenkins LTS repository
+      ansible.builtin.deb822_repository:
+        name: jenkins
+        types:
+          - deb
+        uris: https://pkg.jenkins.io/debian-stable
+        suites:
+          - binary/
+        signed_by: /etc/apt/keyrings/jenkins.asc
+        state: present
+
+    # 6. Install Jenkins
+    - name: Install Jenkins
+      ansible.builtin.apt:
+        name: jenkins
+        state: present
+        update_cache: true
+        policy_rc_d: 101
+
+    # 7. Create systemd configuration directory
+    - name: Create Jenkins override directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/jenkins.service.d
+        state: directory
+        mode: "0755"
+
+    # 8. Configure Jenkins network binding
+    - name: Configure Jenkins on localhost
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/jenkins.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment="JENKINS_LISTEN_ADDRESS=127.0.0.1"
+          Environment="JENKINS_PORT=8080"
+      register: jenkins_override
+
+    # 9. Enable and start Jenkins
+    - name: Start Jenkins service
+      ansible.builtin.systemd_service:
+        name: jenkins
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if jenkins_override.changed else 'started' }}"
+
+    # 10. Verify Jenkins port
+    - name: Wait for Jenkins
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8080
+        timeout: 180
