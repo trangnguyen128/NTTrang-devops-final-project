@@ -1,0 +1,177 @@
+---
+- name: Configure the MERN reverse proxy on EC2
+  hosts: myhosts
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars:
+    domain: mern.nguyentrangdevops.com
+    site_path: "/etc/nginx/sites-available/{{ domain }}.conf"
+    site_link: "/etc/nginx/sites-enabled/{{ domain }}.conf"
+    cert_dir: "/etc/letsencrypt/live/{{ domain }}"
+    deploy_dir: /etc/letsencrypt/renewal-hooks/deploy
+
+  pre_tasks:
+    - name: Verify the target EC2 instance
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - expected_private_ip is defined
+          - ansible_facts['default_ipv4']['address'] == expected_private_ip
+        fail_msg: Check inventory.local.ini and the private IP of capstone-ec2-1.
+
+    - name: Inspect the site and the enabled link
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ site_path }}"
+        - "{{ site_link }}"
+      register: sites
+
+    - name: Protect unrelated site files and links
+      ansible.builtin.assert:
+        that:
+          - not sites.results[0].stat.exists or sites.results[0].stat.isreg
+          - >-
+            not sites.results[1].stat.exists or
+            (sites.results[1].stat.lnk_source | default('')) == site_path
+
+    - name: Read the existing site for validation and rollback
+      ansible.builtin.slurp:
+        src: "{{ site_path }}"
+      register: previous
+      when: sites.results[0].stat.exists
+
+    - name: Protect unrelated Nginx configurations
+      ansible.builtin.assert:
+        that:
+          - >-
+            (current_config.splitlines() | first | default('')) == '# Managed by Ansible - MERN HTTPS'
+            or (current_config.startswith('#')
+            and current_config.splitlines()[1:] == desired_config.splitlines()[1:])
+        fail_msg: Review the active Nginx site before replacing it.
+      vars:
+        current_config: "{{ previous.content | default('') | b64decode | trim }}"
+        desired_config: "{{ lookup('ansible.builtin.template', 'templates/mern.conf.j2') | trim }}"
+      when: sites.results[0].stat.exists
+
+    - name: Verify the certificate chain, validity and hostname
+      ansible.builtin.command: >-
+        /usr/bin/openssl verify -verify_hostname {{ domain }}
+        -purpose sslserver -untrusted {{ cert_dir }}/chain.pem {{ cert_dir }}/cert.pem
+      check_mode: false
+      changed_when: false
+
+  tasks:
+    - name: Ensure Nginx is installed without starting the default site
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        policy_rc_d: 101
+
+    - name: Inspect the Ubuntu default site link
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+        follow: false
+      register: default_site
+
+    - name: Create the Certbot deployment hook directory
+      ansible.builtin.file:
+        path: "{{ deploy_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Reload Nginx after successful renewal of this certificate
+      ansible.builtin.copy:
+        dest: "{{ deploy_dir }}/reload-mern-nginx"
+        owner: root
+        group: root
+        mode: "0750"
+        validate: /bin/sh -n %s
+        content: |
+          #!/bin/sh
+          set -eu
+          [ "${RENEWED_LINEAGE:-}" = "{{ cert_dir }}" ] || exit 0
+          /usr/sbin/nginx -t
+          /usr/bin/systemctl reload nginx
+
+    - name: Apply and validate the HTTPS site
+      block:
+        - name: Configure the MERN reverse proxy
+          ansible.builtin.template:
+            src: mern.conf.j2
+            dest: "{{ site_path }}"
+            owner: root
+            group: root
+            mode: "0644"
+            backup: true
+          register: site_update
+
+        - name: Enable the MERN site
+          ansible.builtin.file:
+            src: "{{ site_path }}"
+            dest: "{{ site_link }}"
+            state: link
+          register: enabled_link
+
+        - name: Disable only the standard Ubuntu default link
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+          when: >-
+            (default_site.stat.lnk_source | default('')) ==
+            '/etc/nginx/sites-available/default'
+          register: disabled_default
+
+        - name: Validate all Nginx configuration files
+          ansible.builtin.command: /usr/sbin/nginx -t
+          changed_when: false
+
+        - name: Enable and start Nginx
+          ansible.builtin.service:
+            name: nginx
+            enabled: true
+            state: started
+
+        - name: Reload only when the site or links changed
+          ansible.builtin.service:
+            name: nginx
+            state: reloaded
+          when: site_update is changed or enabled_link is changed or disabled_default is changed
+
+      rescue:
+        - name: Remove a newly enabled link
+          ansible.builtin.file:
+            path: "{{ site_link }}"
+            state: absent
+          when: not sites.results[1].stat.exists and (enabled_link.changed | default(false))
+
+        - name: Restore the saved site configuration
+          ansible.builtin.copy:
+            src: "{{ site_update.backup_file }}"
+            remote_src: true
+            dest: "{{ site_path }}"
+            mode: preserve
+          when: site_update.backup_file is defined
+
+        - name: Remove the failed site if none previously existed
+          ansible.builtin.file:
+            path: "{{ site_path }}"
+            state: absent
+          when: not sites.results[0].stat.exists and (site_update.changed | default(false))
+
+        - name: Restore the Ubuntu default link if removed
+          ansible.builtin.file:
+            src: /etc/nginx/sites-available/default
+            dest: /etc/nginx/sites-enabled/default
+            state: link
+          when: disabled_default.changed | default(false)
+
+        - name: Report deployment failure
+          ansible.builtin.fail:
+            msg: Site deployment failed. Check the failed task and run sudo nginx -t.

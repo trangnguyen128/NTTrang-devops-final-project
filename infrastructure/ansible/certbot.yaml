@@ -1,0 +1,37 @@
+---
+- name: Install Certbot and configure automatic renewal on EC2
+  hosts: myhosts
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  pre_tasks:
+    - name: Verify the target EC2 instance
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - expected_private_ip is defined
+          - ansible_facts['default_ipv4']['address'] == expected_private_ip
+        fail_msg: Check inventory.local.ini before continuing.
+
+  tasks:
+    - name: Install Certbot and the Cloudflare DNS plugin
+      ansible.builtin.apt:
+        name:
+          - certbot
+          - python3-certbot-dns-cloudflare
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Verify the Cloudflare plugin
+      ansible.builtin.command: /usr/bin/certbot plugins
+      register: plugins
+      changed_when: false
+      failed_when: plugins.rc != 0 or 'dns-cloudflare' not in plugins.stdout
+
+    - name: Enable the renewal timer
+      ansible.builtin.systemd_service:
+        name: certbot.timer
+        enabled: true
+        state: started
