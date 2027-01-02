@@ -22,3 +22,26 @@ coverage/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Private keys and credentials
+*.pem
+*.key
+*.ppk
+.aws/
+credentials
+
+# Terraform sensitive files
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+
+# Ansible local configuration
+inventory.local.ini
+.vault_pass
+
+# Database backups
+*.dump
+*.bson
+*.archive

@@ -62,7 +62,7 @@
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-        
+
     # 7. Install Docker
     - name: Install Docker packages
       ansible.builtin.apt:
