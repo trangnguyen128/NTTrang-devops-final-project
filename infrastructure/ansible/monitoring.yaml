@@ -1,0 +1,82 @@
+---
+- name: Deploy Monitoring Stack
+  hosts: myhosts
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars:
+    monitoring_dir: /opt/capstone-monitoring
+
+  pre_tasks:
+    - name: Verify target EC2 instance
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - expected_private_ip is defined
+          - ansible_facts['default_ipv4']['address'] == expected_private_ip
+
+  tasks:
+    - name: Create monitoring directory
+      ansible.builtin.file:
+        path: "{{ monitoring_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copy monitoring configurations
+      ansible.builtin.copy:
+        src: "files/monitoring/{{ item }}"
+        dest: "{{ monitoring_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - compose.yml
+        - prometheus.yml
+        - grafana-datasource.yml
+      register: monitoring_files
+
+    - name: Generate Grafana password
+      ansible.builtin.copy:
+        dest: "{{ monitoring_dir }}/.env"
+        content: |
+          GRAFANA_ADMIN_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      no_log: true
+
+    - name: Validate Docker Compose
+      ansible.builtin.command:
+        cmd: docker compose config -q
+        chdir: "{{ monitoring_dir }}"
+      changed_when: false
+
+    - name: Start monitoring containers
+      ansible.builtin.command:
+        chdir: "{{ monitoring_dir }}"
+        argv: "{{ ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '120'] + (['--force-recreate'] if monitoring_files.changed else []) }}"
+      register: monitoring_up
+      changed_when: >-
+        monitoring_files.changed or
+        (monitoring_up.stdout ~ monitoring_up.stderr)
+        is search('Created|Started|Recreated|Restarted|Pulled|Built')
+
+    - name: Verify monitoring endpoints
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        status_code: 200
+        timeout: 5
+        use_proxy: false
+      loop:
+        - http://127.0.0.1:9090/-/ready
+        - http://127.0.0.1:3001/api/health
+        - http://127.0.0.1:9100/metrics
+      register: monitoring_health
+      until: monitoring_health.status | default(0) == 200
+      retries: 20
+      delay: 3

@@ -14,6 +14,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
 
   backend:
     container_name: backend
@@ -28,6 +30,7 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+    restart: unless-stopped
 
   frontend:
     container_name: frontend
@@ -38,6 +41,8 @@ services:
       - ./frontend/mern.nguyentrangdevops.com.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - backend
+    restart: unless-stopped
+
 
 volumes:
   mongodb-volume:
